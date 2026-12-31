@@ -37,7 +37,18 @@ jobs:
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add airy_channels.m3u airy_channels.xml
-          git commit -m "Update Airy Playlist and EPG" || exit 0
-          git pull --rebase origin main || git rebase --abort
-          git push
+          FILES="airy_channels.m3u airy_channels.xml"
+          OUT=$(mktemp -d); cp $FILES "$OUT"/
+          # overlay the generated files on the latest main, push with --force-with-lease
+          # against the exact sha we built on (never plain --force); up to 3 tries
+          for i in 1 2 3; do
+            git fetch --depth 1 origin main
+            git reset -q --hard origin/main
+            cp "$OUT"/* .
+            git add $FILES
+            if git diff --cached --quiet; then echo "No changes to commit"; exit 0; fi
+            git commit -q -m "Update Airy Playlist and EPG"
+            if git push --force-with-lease=main:$(git rev-parse origin/main) origin HEAD:main; then exit 0; fi
+            echo "Push rejected (attempt $i/3), retrying"; sleep $((i*5))
+          done
+          echo "Push failed after 3 attempts"; exit 1
